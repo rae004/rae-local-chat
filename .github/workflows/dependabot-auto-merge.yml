@@ -21,14 +21,24 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # A merge enabled with GITHUB_TOKEN starts no workflows on main, so the
+      # release and the full CodeQL scan never ran for these PRs. A personal
+      # token makes the merge behave like a normal one. AUTO_MERGE_TOKEN must
+      # be a Dependabot secret (Dependabot PRs cannot read Actions secrets):
+      # fine-grained, this repo only, Contents and Pull requests read/write.
       - name: Enable auto-merge for patch and minor bumps
         if: >-
           steps.meta.outputs.update-type == 'version-update:semver-patch' ||
           steps.meta.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::AUTO_MERGE_TOKEN is not set as a Dependabot secret"
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
 
       - name: Label major bumps for human review
         if: steps.meta.outputs.update-type == 'version-update:semver-major'
@@ -37,10 +47,8 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Merges performed by auto-merge are attributed to GITHUB_TOKEN, and GitHub never
-  # triggers workflows from that token's events, so a `pull_request: closed` step would
-  # not run for them. The repo's delete-branch-on-merge also loses the race when several
-  # Dependabot PRs merge while Dependabot is rebasing the rest. Sweep instead.
+  # The repo's delete-branch-on-merge loses the race when several Dependabot PRs
+  # merge while Dependabot is rebasing the rest, so sweep leftover branches daily.
   prune-merged-branches:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
